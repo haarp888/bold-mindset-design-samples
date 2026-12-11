@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Build a centered portrait framing matte for a landscape video. A free, locally generated transparent PNG.">
+<title>Portrait Matte · Bold Mindset</title>
+<style>
+:root {
+  color-scheme: light;
+  font: 100%/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --ink: #172927;
+  --muted: #465c57;
+  --line: #b4c0b6;
+  --paper: #f7f7f0;
+  --action: #245344;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); }
+main { margin: 0 auto; padding: clamp(1rem, 5vw, 4rem); max-width: 78rem; }
+header { border-bottom: 1px solid var(--line); margin-bottom: 1.5rem; padding-bottom: 1.3rem; }
+h1 { font: normal clamp(2.35rem, 5vw, 4rem)/1.15 Georgia, serif; letter-spacing: -.055em; margin: .5rem 0 .65rem; }
+h2 { font-size: 1rem; margin: 0 0 .6rem; }
+p { margin: .35rem 0; }
+.byline { color: var(--action); font-size: .78rem; font-weight: 700; letter-spacing: .08em; }
+.intro, .note, figcaption { color: var(--muted); }
+.note, figcaption { font-size: .88rem; }
+.workbench { display: grid; grid-template-columns: minmax(0,1.65fr) minmax(15rem,1fr); gap: clamp(1rem,3.2vw,2.4rem); align-items: start; }
+figure { margin: 0; }
+.stage { display: grid; place-items: center; min-height: 16rem; padding: 1rem; background: #252e2a; border-radius: .6rem; }
+canvas { display: block; width: 100%; height: auto; max-height: 54vh; object-fit: contain; }
+figcaption { padding-top: .65rem; }
+form { border-top: 2px solid var(--ink); padding-top: 1rem; }
+.sizes { display: grid; grid-template-columns: 1fr 1fr; gap: .7rem; }
+label { font-size: .87rem; font-weight: 650; }
+input, select, button { font: inherit; }
+input, select { width: 100%; background: #fff; color: var(--ink); border: 1px solid #8d9e94; border-radius: .4rem; padding: .55rem .65rem; min-height: 44px; }
+select { margin-top: .25rem; }
+.sizes input { margin-top: .25rem; }
+fieldset { padding: 0; border: 0; margin: 0 0 1rem; min-width: 0; }
+legend { font-size: .98rem; font-weight: 700; padding: 0; margin-bottom: .5rem; }
+#dimensions { font-variant-numeric: tabular-nums; margin: 1rem 0; }
+button { border: 0; border-radius: .45rem; background: var(--action); color: white; font-weight: 650; min-height: 46px; padding: .7rem 1.1rem; cursor: pointer; }
+button:hover { background: #183d31; }
+button:disabled { background: #65736c; cursor: default; }
+input:focus-visible, select:focus-visible, button:focus-visible { outline: 3px solid #b25418; outline-offset: 3px; }
+#status { display: block; margin: .7rem 0; }
+@media(max-width: 47rem) {
+  .workbench { grid-template-columns: 1fr; }
+  .stage { min-height: 10rem; }
+  canvas { max-height: 35vh; }
+}
+@media(prefers-contrast:more) { :root { --muted:#1b2b25; --line:#3e5147; } }
+</style>
+</head>
+<body><main>
+<header>
+  <div class="byline">BOLD MINDSET</div>
+  <h1>Portrait Matte</h1>
+  <p class="intro">Frame a centered 9:16 portrait inside a landscape shot. Export a black matte with a transparent opening.</p>
+</header>
+<div class="workbench">
+  <figure>
+    <div class="stage"><canvas id="preview" width="960" height="540" aria-label="Framing preview with an illustrated mountain landscape visible through the opening"></canvas></div>
+    <figcaption>The landscape illustrates the opening. The PNG contains only the matte.</figcaption>
+  </figure>
+  <form id="builder">
+    <fieldset><legend>Source frame</legend>
+      <div class="sizes">
+        <label>Width in pixels<input id="width" type="number" min="32" max="8192" step="1" value="1920" required></label>
+        <label>Height in pixels<input id="height" type="number" min="32" max="8192" step="1" value="1080" required></label>
+      </div>
+    </fieldset>
+    <label for="mode">Portrait opening</label>
+    <select id="mode">
+      <option value="nearest">Full height, nearest centered pixels</option>
+      <option value="exact">Exact 9:16, inset as needed</option>
+    </select>
+    <p class="note" id="dimensions" aria-live="polite"></p>
+    <button id="download" type="submit">Download matte PNG</button>
+    <output class="note" id="status" aria-live="polite"></output>
+  </form>
+</div>
+<script>
+'use strict';
+
+const form = document.querySelector('#builder');
+const widthField = document.querySelector('#width');
+const heightField = document.querySelector('#height');
+const modeField = document.querySelector('#mode');
+const dimensions = document.querySelector('#dimensions');
+const download = document.querySelector('#download');
+const status = document.querySelector('#status');
+const preview = document.querySelector('#preview');
+
+function geometry() {
+  const width = widthField.valueAsNumber;
+  const height = heightField.valueAsNumber;
+  if (![width, height].every(n => Number.isInteger(n) && n >= 32 && n <= 8192)) {
+    return {error: 'Enter whole pixel dimensions from 32 to 8192.'};
+  }
+  if (width <= height) return {error: 'Enter a landscape source frame, with width greater than height.'};
+  if (width * height > 36_000_000) return {error: 'Choose a frame of 36 megapixels or smaller.'};
+
+  let clearWidth;
+  let clearHeight = height;
+  if (modeField.value === 'exact') {
+    if (height % 2) return {error: 'Exact, pixel-centered 9:16 requires an even source height. Choose full height or use an even height.'};
+    // A 9k × 16k rectangle has even height and its width has the parity of k.
+    let k = Math.floor(height / 16);
+    if (k % 2 !== width % 2) k -= 1;
+    if (k < 1) return {error: 'This source is too small for an exact centered 9:16 opening.'};
+    clearWidth = 9 * k;
+    clearHeight = 16 * k;
+  } else {
+    // Round the matte’s left edge, then mirror it. This preserves centering and hard alpha.
+    const side = Math.round((width - height * 9 / 16) / 2);
+    clearWidth = width - 2 * side;
+  }
+  return {width, height, clearWidth, clearHeight, left: (width-clearWidth)/2, top: (height-clearHeight)/2};
+}
+
+function drawReference(ctx) {
+  // Original illustrative frame adapted from Bold Mindset’s offline guide study.
+  ctx.save();
+  ctx.scale(preview.width / 960, preview.height / 540);
+  const sky = ctx.createLinearGradient(0, 0, 0, 540);
+  sky.addColorStop(0, '#87a7a6');
+  sky.addColorStop(.66, '#e0ca99');
+  sky.addColorStop(1, '#dd9f6b');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, 960, 540);
+  ctx.fillStyle = '#ffdfa6';
+  ctx.beginPath(); ctx.arc(517, 161, 46, 0, Math.PI * 2); ctx.fill();
+  const ridges = [
+    ['#829c93', [[0,294],[163,216],[289,252],[423,187],[558,255],[710,184],[960,278]]],
+    ['#536f68', [[0,384],[201,288],[337,324],[457,252],[601,309],[785,269],[960,334]]],
+    ['#324f49', [[0,455],[177,372],[307,403],[414,337],[524,395],[696,324],[960,402]]]
+  ];
+  for (const [color, points] of ridges) {
+    ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(0, 540);
+    for (const [x, y] of points) ctx.lineTo(x, y);
+    ctx.lineTo(960, 540); ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle = '#dfc28d'; ctx.beginPath(); ctx.moveTo(508, 388);
+  ctx.bezierCurveTo(428,434,539,445,445,540); ctx.lineTo(408,540);
+  ctx.bezierCurveTo(515,449,419,439,508,388); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
+function update() {
+  status.textContent = '';
+  const g = geometry();
+  const ctx = preview.getContext('2d');
+  download.disabled = Boolean(g.error);
+  form.dataset.valid = String(!g.error);
+  if (g.error) {
+    dimensions.textContent = g.error;
+    ctx.fillStyle = '#171e1b'; ctx.fillRect(0,0,preview.width,preview.height);
+    preview.setAttribute('aria-label', 'Preview unavailable until the dimensions are valid.');
+    return;
+  }
+  const scale = Math.min(960 / g.width, 540 / g.height);
+  preview.width = Math.max(1, Math.round(g.width * scale));
+  preview.height = Math.max(1, Math.round(g.height * scale));
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, preview.width, preview.height);
+  ctx.save(); ctx.beginPath();
+  ctx.rect(g.left * preview.width / g.width, g.top * preview.height / g.height,
+    g.clearWidth * preview.width / g.width, g.clearHeight * preview.height / g.height);
+  ctx.clip(); drawReference(ctx); ctx.restore();
+  const summary = `Clear opening ${g.clearWidth} × ${g.clearHeight} px. Sides ${g.left} px each. Top and bottom ${g.top} px each.`;
+  dimensions.textContent = summary; preview.setAttribute('aria-label', summary);
+}
+
+form.addEventListener('input', update);
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  const g = geometry();
+  if (g.error) { update(); return; }
+  const canvas = document.createElement('canvas');
+  canvas.width = g.width; canvas.height = g.height;
+  const context = canvas.getContext('2d');
+  if (!context) { status.textContent = 'This browser could not create a PNG canvas.'; return; }
+  context.fillStyle = '#000'; context.fillRect(0,0,g.width,g.height);
+  context.clearRect(g.left,g.top,g.clearWidth,g.clearHeight);
+  canvas.toBlob(blob => {
+    if (!blob) { status.textContent = 'PNG export failed. Try a smaller frame.'; return; }
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    link.href = url;
+    link.download = `portrait-matte-${g.width}x${g.height}-${g.clearWidth}x${g.clearHeight}.png`;
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    status.textContent = `Exported a ${g.width} × ${g.height} transparent PNG.`;
+  }, 'image/png');
+});
+update();
+</script>
+<footer style="margin:1.5rem 0;font-size:.9rem"><a href="https://github.com/haarp888/bold-mindset-design-samples/releases/tag/portrait-matte-v1">Download the HD preset or get the custom screenshot editor</a></footer>
+</main></body>
+</html>
